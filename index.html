@@ -79,6 +79,10 @@
     .footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; line-height: 1.6; }
     .error { color: #a64b16; background: #fff1e9; padding: 12px 14px; border-radius: 10px; display: none; margin-bottom: 15px; font-size: 13px; }
     .loading { color: var(--muted); }
+    .data-mode { padding: 13px 17px; margin-bottom: 15px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff; font-weight: 700; font-size: 14px; }
+    .data-mode.simulated { color: #92400e; background: #fffbeb; border-color: #fcd34d; }
+    .data-mode.physical { color: #14765f; background: #e8f6f1; border-color: #a7dcca; }
+
     @media (max-width: 760px) {
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .charts { grid-template-columns: 1fr; }
@@ -99,7 +103,7 @@
       <div>
         <div class="eyebrow">Sistema de monitoreo IoT</div>
         <h1>Estación ambiental 01</h1>
-        <div class="subtitle">Panel de pruebas con sensores físicos · Cuenca, Ecuador</div>
+        <div class="subtitle">Red de sensores ambientales RSAIES · Cuenca, Ecuador</div>
       </div>
       <div id="connectionStatus" class="status">
         <span class="dot"></span><span id="statusText">Conectando...</span>
@@ -113,6 +117,7 @@
       <span>Última medición: <strong id="lastUpdate">Esperando datos...</strong></span>
     </div>
 
+    <div id="dataMode" class="data-mode" role="status">Origen: esperando datos...</div>
     <div id="errorMessage" class="error"></div>
 
     <section class="grid" aria-label="Últimas mediciones">
@@ -162,7 +167,7 @@
     </section>
 
     <section class="card" style="margin-top:17px">
-      <h2 class="section-title">Últimas mediciones recibidas</h2>
+      <h2 class="section-title">Últimas mediciones recibidas · mismo origen</h2>
       <div class="table-wrap">
         <table>
           <thead>
@@ -180,7 +185,7 @@
 
     <div class="footer">
       Datos recibidos desde ThingSpeak. Esta página es de consulta pública y no permite modificar las mediciones.<br>
-      Prueba de integración: señal UV sin validar. CO₂ y PM10 aún no disponibles. Se excluyen los registros simulados anteriores.
+      Prueba de integración: señal UV sin validar. CO₂ y PM10 aún no disponibles. Los registros simulados y físicos se visualizan por separado. Los datos simulados no son mediciones ambientales.
     </div>
   </main>
 
@@ -188,11 +193,16 @@
     // Identificador del canal ThingSpeak
     const CHANNEL_ID = "3607147";
 
-    // Se consultan las últimas 20 mediciones del canal público.
+    // Se consultan hasta 100 registros y se muestran los últimos 20 del origen más reciente.
     const FEED_URL =
       `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=100&status=true`;
 
     const REFRESH_MS = 30000;
+    const STALE_MS = 120000; // Para pruebas con envío cada 30 segundos.
+    const REAL = "PRUEBA_SENSORES_REALES";
+    const SIM = "PRUEBA_SENSORES_SIMULADOS";
+    const origin = feed => String(feed.status || "").trim();
+    let loading = false;
 
     let temperatureChart;
     let humidityChart;
@@ -252,6 +262,8 @@
     }
 
     async function loadData() {
+      if (loading) return;
+      loading = true;
       const errorBox = document.getElementById("errorMessage");
       const status = document.getElementById("connectionStatus");
       const statusText = document.getElementById("statusText");
@@ -261,18 +273,32 @@
         if (!response.ok) throw new Error(`Error HTTP ${response.status}`);
 
         const result = await response.json();
-        const feeds = (result.feeds || []).filter(feed => feed.created_at && feed.status === "PRUEBA_SENSORES_REALES").slice(-20);
+        const valid = (result.feeds || []).filter(feed =>
+          Number.isFinite(Date.parse(feed.created_at)) && [REAL, SIM].includes(origin(feed))
+        ).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 
-        if (feeds.length === 0) {
-          throw new Error("Aún no hay registros de sensores físicos identificados. Comprueba el canal público y el envío del ESP32.");
+        if (valid.length === 0) {
+          status.classList.add("offline");
+          statusText.textContent = "Sin registros identificados";
+          errorBox.textContent = "Aún no hay registros identificados. Ejecuta el simulador Python o el ESP32 y verifica la etiqueta status.";
+          errorBox.style.display = "block";
+          return;
         }
 
-        const latest = feeds[feeds.length - 1];
+        const latest = valid[valid.length - 1];
+        const esSimulado = origin(latest) === SIM;
+        // No mezclar datos físicos con datos simulados en el historial.
+        const feeds = valid.filter(feed => origin(feed) === origin(latest)).slice(-20);
+        const mode = document.getElementById("dataMode");
+        mode.className = "data-mode " + (esSimulado ? "simulated" : "physical");
+        mode.textContent = esSimulado
+          ? "DATOS SIMULADOS — DEMOSTRACIÓN (no son mediciones ambientales reales)"
+          : "MEDICIONES DE SENSORES FÍSICOS — PRUEBA DE INTEGRACIÓN";
 
         setMetric("temperature", latest.field1, "°C", 2);
         setMetric("humidity", latest.field2, "%", 2);
         setMetric("pressure", latest.field3, "hPa", 2);
-        setMetric("co2", latest.field7, "mV", 0);
+        setMetric("co2", latest.field7, "mV", 2);
         setMetric("pm25", latest.field5, "µg/m³", 2);
         setMetric("battery", latest.field6, "%", 0);
 
@@ -287,10 +313,10 @@
         });
 
         const temperatures = feeds.map(feed =>
-          feed.field1 === null ? null : Number(feed.field1)
+          feed.field1 == null || feed.field1 === "" ? null : Number(feed.field1)
         );
         const humidities = feeds.map(feed =>
-          feed.field2 === null ? null : Number(feed.field2)
+          feed.field2 == null || feed.field2 === "" ? null : Number(feed.field2)
         );
 
         temperatureChart = createChart(
@@ -311,7 +337,7 @@
             <td>${numberOrDash(feed.field1, 2)}</td>
             <td>${numberOrDash(feed.field2, 2)}</td>
             <td>${numberOrDash(feed.field3, 2)}</td>
-            <td>${numberOrDash(feed.field7, 0)}</td>
+            <td>${numberOrDash(feed.field7, 2)}</td>
             <td>${numberOrDash(feed.field5, 2)}</td>
             <td>${numberOrDash(feed.field6, 0)}</td>
           </tr>
@@ -319,7 +345,7 @@
 
         status.classList.remove("offline");
         statusText.textContent = "Conectado a ThingSpeak";
-        if (Date.now() - new Date(latest.created_at).getTime() > 120000) { status.classList.add("offline"); statusText.textContent = "Sin mediciones recientes"; }
+        if (Date.now() - new Date(latest.created_at).getTime() > STALE_MS) { status.classList.add("offline"); statusText.textContent = "Sin mediciones recientes"; }
         errorBox.style.display = "none";
 
       } catch (error) {
@@ -328,6 +354,8 @@
         errorBox.textContent = error.message;
         errorBox.style.display = "block";
         console.error("No se pudieron cargar los datos:", error);
+      } finally {
+        loading = false;
       }
     }
 
