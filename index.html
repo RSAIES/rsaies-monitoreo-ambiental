@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Panel público de monitoreo ambiental de la Estación 01.">
+  <title>Estación ambiental 01 | Monitoreo en tiempo real</title>
+
+  <!-- Gráficas -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    :root {
+      --bg: #f3f6f8;
+      --card: #ffffff;
+      --text: #17212b;
+      --muted: #667788;
+      --line: #e5ebf0;
+      --green: #16866e;
+      --blue: #2878b8;
+      --orange: #d97706;
+      --purple: #8064b2;
+      --shadow: 0 8px 28px rgba(24, 43, 61, .06);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    .container { max-width: 1180px; margin: auto; padding: 28px 20px 42px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 18px; flex-wrap: wrap; margin-bottom: 24px;
+    }
+    .eyebrow { color: var(--green); font-size: 12px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; }
+    h1 { margin: 6px 0; font-size: clamp(25px, 4vw, 34px); }
+    .subtitle { color: var(--muted); font-size: 14px; }
+    .status {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 9px 13px; border-radius: 30px; background: #e8f6f1;
+      color: #14765f; font-size: 13px; font-weight: 700;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #18a779; }
+    .status.offline { background: #fff1e9; color: #a64b16; }
+    .status.offline .dot { background: #d97706; }
+    .info-strip {
+      display: flex; gap: 22px; flex-wrap: wrap; padding: 14px 17px;
+      background: var(--card); border: 1px solid var(--line); border-radius: 13px;
+      color: var(--muted); font-size: 13px; margin-bottom: 18px;
+    }
+    .info-strip strong { color: var(--text); }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
+    .card {
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 15px; padding: 19px; box-shadow: var(--shadow);
+      min-width: 0;
+    }
+    .metric-label { color: var(--muted); font-size: 13px; }
+    .metric-value { font-size: clamp(27px, 4vw, 35px); font-weight: 750; margin: 13px 0 4px; }
+    .metric-unit { font-size: 14px; font-weight: 500; color: var(--muted); }
+    .metric-note { color: var(--muted); font-size: 11px; }
+    .temp { color: var(--orange); }
+    .humidity { color: var(--blue); }
+    .pressure { color: #64748b; }
+    .co2 { color: var(--green); }
+    .pm { color: var(--purple); }
+    .battery { color: #29945e; }
+    .section-title { font-size: 17px; margin: 0 0 15px; }
+    .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 17px; }
+    .chart-wrap { height: 260px; position: relative; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; white-space: nowrap; }
+    th, td { text-align: right; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; line-height: 1.6; }
+    .error { color: #a64b16; background: #fff1e9; padding: 12px 14px; border-radius: 10px; display: none; margin-bottom: 15px; font-size: 13px; }
+    .loading { color: var(--muted); }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .charts { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 430px) {
+      .container { padding: 20px 13px 32px; }
+      .grid { gap: 9px; }
+      .card { padding: 14px; }
+      .metric-value { font-size: 25px; }
+      .info-strip { gap: 10px; }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="container">
+    <header>
+      <div>
+        <div class="eyebrow">Sistema de monitoreo IoT</div>
+        <h1>Estación ambiental 01</h1>
+        <div class="subtitle">Panel de pruebas con sensores físicos · Cuenca, Ecuador</div>
+      </div>
+      <div id="connectionStatus" class="status">
+        <span class="dot"></span><span id="statusText">Conectando...</span>
+      </div>
+    </header>
+
+    <div class="info-strip">
+      <span>Canal: <strong>3607147</strong></span>
+      <span>Actualización de la página: <strong>cada 30 segundos</strong></span>
+      <span>Fuente: <strong>ThingSpeak</strong></span>
+      <span>Última medición: <strong id="lastUpdate">Esperando datos...</strong></span>
+    </div>
+
+    <div id="errorMessage" class="error"></div>
+
+    <section class="grid" aria-label="Últimas mediciones">
+      <article class="card">
+        <div class="metric-label">Temperatura</div>
+        <div class="metric-value temp" id="temperature">-- <span class="metric-unit">°C</span></div>
+        <div class="metric-note">Field 1</div>
+      </article>
+      <article class="card">
+        <div class="metric-label">Humedad relativa</div>
+        <div class="metric-value humidity" id="humidity">-- <span class="metric-unit">%</span></div>
+        <div class="metric-note">Field 2</div>
+      </article>
+      <article class="card">
+        <div class="metric-label">Presión atmosférica</div>
+        <div class="metric-value pressure" id="pressure">-- <span class="metric-unit">hPa</span></div>
+        <div class="metric-note">Field 3</div>
+      </article>
+      <article class="card">
+        <div class="metric-label">Señal del sensor UV (en validación)</div>
+        <div class="metric-value co2" id="co2">-- <span class="metric-unit">mV</span></div>
+        <div class="metric-note">Field 7 · No equivale a índice UV</div>
+      </article>
+      <article class="card">
+        <div class="metric-label">Partículas PM2.5</div>
+        <div class="metric-value pm" id="pm25">-- <span class="metric-unit">µg/m³</span></div>
+        <div class="metric-note">Field 5 · Sensor pendiente</div>
+      </article>
+      <article class="card">
+        <div class="metric-label">Nivel de batería</div>
+        <div class="metric-value battery" id="battery">-- <span class="metric-unit">%</span></div>
+        <div class="metric-note">Field 6 · Medición pendiente</div>
+      </article>
+    </section>
+
+    <section class="charts">
+      <article class="card">
+        <h2 class="section-title">Temperatura a lo largo del tiempo</h2>
+        <div class="chart-wrap"><canvas id="temperatureChart"></canvas></div>
+      </article>
+      <article class="card">
+        <h2 class="section-title">Humedad a lo largo del tiempo</h2>
+        <div class="chart-wrap"><canvas id="humidityChart"></canvas></div>
+      </article>
+      <article class="card"><h2 class="section-title">Presión atmosférica (hPa)</h2><div class="chart-wrap"><canvas id="pressureChart"></canvas></div></article>
+      <article class="card"><h2 class="section-title">Señal UV (mV) · En validación</h2><div class="chart-wrap"><canvas id="uvChart"></canvas></div></article>
+    </section>
+
+    <section class="card" style="margin-top:17px">
+      <h2 class="section-title">Últimas mediciones recibidas</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha y hora</th><th>Temp. °C</th><th>Hum. %</th>
+              <th>Pres. hPa</th><th>UV mV</th><th>PM2.5</th><th>Batería %</th>
+            </tr>
+          </thead>
+          <tbody id="history">
+            <tr><td colspan="7" class="loading">Cargando mediciones...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="footer">
+      Datos recibidos desde ThingSpeak. Esta página es de consulta pública y no permite modificar las mediciones.<br>
+      Prueba de integración: señal UV sin validar. CO₂ y PM10 aún no disponibles. Se excluyen los registros simulados anteriores.
+    </div>
+  </main>
+
+  <script>
+    // Identificador del canal ThingSpeak
+    const CHANNEL_ID = "3607147";
+
+    // Se consultan las últimas 20 mediciones del canal público.
+    const FEED_URL =
+      `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=100&status=true`;
+
+    const REFRESH_MS = 30000;
+
+    let temperatureChart;
+    let humidityChart;
+
+    function formatDate(value) {
+      if (!value) return "--";
+      const date = new Date(value);
+      return date.toLocaleString("es-EC", {
+        day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Guayaquil",
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      });
+    }
+
+    function numberOrDash(value, decimals = 1) {
+      if (value === null || value === undefined || value === "") return "--";
+      const n = Number(value);
+      return Number.isFinite(n) ? n.toFixed(decimals) : "--";
+    }
+
+    function setMetric(id, value, unit, decimals = 1) {
+      document.getElementById(id).innerHTML =
+        `${numberOrDash(value, decimals)} <span class="metric-unit">${unit}</span>`;
+    }
+
+    function createChart(canvasId, label, color, labels, values) {
+      const canvas = document.getElementById(canvasId);
+      const existing = Chart.getChart(canvas);
+      if (existing) existing.destroy();
+
+      return new Chart(canvas, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
+            label,
+            data: values,
+            borderColor: color,
+            backgroundColor: color + "22",
+            borderWidth: 2,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            fill: true,
+            tension: 0.3,
+            spanGaps: false
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } },
+            y: { beginAtZero: false }
+          }
+        }
+      });
+    }
+
+    async function loadData() {
+      const errorBox = document.getElementById("errorMessage");
+      const status = document.getElementById("connectionStatus");
+      const statusText = document.getElementById("statusText");
+
+      try {
+        const response = await fetch(FEED_URL, { cache: "no-store" });
+        if (!response.ok) throw new Error(`Error HTTP ${response.status}`);
+
+        const result = await response.json();
+        const feeds = (result.feeds || []).filter(feed => feed.created_at && feed.status === "PRUEBA_SENSORES_REALES").slice(-20);
+
+        if (feeds.length === 0) {
+          throw new Error("Aún no hay registros de sensores físicos identificados. Comprueba el canal público y el envío del ESP32.");
+        }
+
+        const latest = feeds[feeds.length - 1];
+
+        setMetric("temperature", latest.field1, "°C", 2);
+        setMetric("humidity", latest.field2, "%", 2);
+        setMetric("pressure", latest.field3, "hPa", 2);
+        setMetric("co2", latest.field7, "mV", 0);
+        setMetric("pm25", latest.field5, "µg/m³", 2);
+        setMetric("battery", latest.field6, "%", 0);
+
+        document.getElementById("lastUpdate").textContent =
+          formatDate(latest.created_at);
+
+        const labels = feeds.map(feed => {
+          const date = new Date(feed.created_at);
+          return date.toLocaleTimeString("es-EC", {
+            hour: "2-digit", minute: "2-digit", timeZone: "America/Guayaquil"
+          });
+        });
+
+        const temperatures = feeds.map(feed =>
+          feed.field1 === null ? null : Number(feed.field1)
+        );
+        const humidities = feeds.map(feed =>
+          feed.field2 === null ? null : Number(feed.field2)
+        );
+
+        temperatureChart = createChart(
+          "temperatureChart", "Temperatura (°C)", "#d97706",
+          labels, temperatures
+        );
+        humidityChart = createChart(
+          "humidityChart", "Humedad (%)", "#2878b8",
+          labels, humidities
+        );
+
+        createChart("pressureChart", "Presión (hPa)", "#64748b", labels, feeds.map(f => f.field3 == null || f.field3 === "" ? null : Number(f.field3)));
+        createChart("uvChart", "UV (mV)", "#8064b2", labels, feeds.map(f => f.field7 == null || f.field7 === "" ? null : Number(f.field7)));
+        const history = document.getElementById("history");
+        history.innerHTML = feeds.slice().reverse().map(feed => `
+          <tr>
+            <td>${formatDate(feed.created_at)}</td>
+            <td>${numberOrDash(feed.field1, 2)}</td>
+            <td>${numberOrDash(feed.field2, 2)}</td>
+            <td>${numberOrDash(feed.field3, 2)}</td>
+            <td>${numberOrDash(feed.field7, 0)}</td>
+            <td>${numberOrDash(feed.field5, 2)}</td>
+            <td>${numberOrDash(feed.field6, 0)}</td>
+          </tr>
+        `).join("");
+
+        status.classList.remove("offline");
+        statusText.textContent = "Conectado a ThingSpeak";
+        if (Date.now() - new Date(latest.created_at).getTime() > 120000) { status.classList.add("offline"); statusText.textContent = "Sin mediciones recientes"; }
+        errorBox.style.display = "none";
+
+      } catch (error) {
+        status.classList.add("offline");
+        statusText.textContent = "Sin conexión";
+        errorBox.textContent = error.message;
+        errorBox.style.display = "block";
+        console.error("No se pudieron cargar los datos:", error);
+      }
+    }
+
+    loadData();
+    setInterval(loadData, REFRESH_MS);
+  </script>
+</body>
+</html>
